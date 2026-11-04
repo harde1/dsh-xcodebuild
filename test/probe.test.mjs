@@ -18,7 +18,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   PROBE_LIB, PROBE_MIN_IOS, buildProbe, developmentIdentity, parseContainerPath, probeArch,
-  probeBuildCommand, probeCacheKey, probeContainerCommand, probeCopyCommand, probeInjectExpression, probePortFromText,
+  probeBuildCommand, probeCacheKey, probeContainerCommand, probeContainerRefusal, probeCopyCommand, probeInjectExpression, probePortFromText,
   probeSdk, probeSignCommand, probeSourcePath,
 } from '../lib/probe.js'
 import { probePing, probeRequest, probeText } from '../lib/probe-link.js'
@@ -174,6 +174,41 @@ function equal(actual, expected, label) {
   equal(parseContainerPath(json), '/private/var/mobile/Containers/Data/Application/1A2B/Documents', 'the container path is read out of devicectl\'s json')
   equal(parseContainerPath('devicectl: device is not paired'), null, 'an answer that is not json is no path')
   equal(parseContainerPath(JSON.stringify({ result: { files: [] } })), null, 'and neither is an empty list')
+}
+
+// --- a target that cannot name the app it belongs to ----------------------
+//
+// `devicectl device info files` and `devicectl device copy to` both resolve the app's container from
+// the bundle id they are handed. An empty one is not a missing answer: it is a malformed request, and
+// the command answers `Invalid argument (NSPOSIXErrorDomain error 22)` — a bare EINVAL with nothing in
+// it the user can act on. Measured on an iPhone 13 Pro Max: an empty `--domain-identifier` gives that
+// EINVAL, while a real bundle id gives a different, actionable failure. So the refusal has to be made
+// BEFORE the command is built, and the note has to say what to do rather than repeat the tool's words.
+
+{
+  equal(probeContainerRefusal({ id: 'B7485956', bundleId: 'com.example.app' }), '', 'a named app and a named device is not refused')
+  equal(probeContainerRefusal({ id: 'B7485956', bundleId: '' }),
+    'no bundle id is known for this app, so the helper has nowhere to be put: run the app once, or pass bundleId',
+    'a target with no bundle id is refused with what to do about it')
+  equal(probeContainerRefusal({ id: '', bundleId: 'com.example.app' }),
+    'no device id in the destination string, so a helper cannot be put on the phone',
+    'and a target with no device id is refused too')
+  equal(probeContainerRefusal({ id: '', bundleId: '' }),
+    probeContainerRefusal({ id: '', bundleId: 'com.example.app' }),
+    'the device id is what is reported first, because it is the one that is always fixable from the panel')
+  equal(probeContainerRefusal({ id: undefined, bundleId: undefined }), probeContainerRefusal({ id: '', bundleId: '' }),
+    'an absent value is the same refusal as an empty one, not a crash')
+  equal(probeContainerRefusal({ id: 'B7485956', bundleId: null }),
+    probeContainerRefusal({ id: 'B7485956', bundleId: '' }),
+    'a null bundle id is refused rather than stringified into the command line')
+
+  // The command builder still takes whatever it is given; the refusal is the gate in front of it, so
+  // what is pinned here is the pair: a named app produces the identifier, and a blank one is refused
+  // before any command is ever assembled from it.
+  const named = probeContainerCommand({ device: 'B7485956', bundleId: 'com.example.app', out: '/tmp/container.json' })
+  check(named.args.includes('com.example.app'), 'a named app reaches the command line', named.args.join(' '))
+  check(probeContainerRefusal({ id: 'B7485956', bundleId: 'com.example.app' }) === '',
+    'and the gate lets exactly that one through')
 }
 
 // --- the forward a device needs ------------------------------------------

@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **A helper is never handed to `devicectl` without the app's name.** `devicectl device info files`
+  and `devicectl device copy to` both resolve the app's container from the bundle id they are given,
+  and an empty one is a malformed request rather than a missing answer: the command answers `Invalid
+  argument (NSPOSIXErrorDomain error 22 (0x16))` — a bare EINVAL with nothing in it to act on — which
+  reads as a phone refusing the operation when the real cause is that the plugin does not know which
+  app it is reading. Measured on an iPhone 13 Pro Max: an empty `--domain-identifier` gives that EINVAL,
+  while a real bundle id gives a different, actionable failure. The pair is now checked before either
+  command is built, and the probe reports `no bundle id is known for this app, so the helper has nowhere
+  to be put: run the app once, or pass bundleId` instead. The probe is an optimization, so a read is
+  never blocked by it — it falls back to the debugger exactly as before.
+
 ## 0.6.23
 
 ### Added

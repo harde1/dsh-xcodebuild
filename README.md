@@ -542,6 +542,15 @@ it.
   console is carrying its logging, and a reader that starts anyway would put every line in the panel
   twice. Both channels read the same file with the same helpers in `lib/legacy-applog.js`, because it is
   the same app writing it.
+- **A helper is never handed to `devicectl` without the app's name.** `devicectl device info files` and
+  `devicectl device copy to` both resolve the app's container from the bundle id they are given, and an
+  empty one is a malformed request rather than a missing answer: the command answers `Invalid argument
+  (NSPOSIXErrorDomain error 22 (0x16))` — a bare EINVAL with nothing in it to act on — which reads as a
+  phone refusing the operation when the real cause is that the plugin does not know which app it is
+  reading. So the pair is checked before either command is built, and the note names the cause and what
+  to do: `no bundle id is known for this app, so the helper has nowhere to be put: run the app once, or
+  pass bundleId`. The probe is an optimization, so this never blocks a read — it falls back to the
+  debugger exactly as before, with a sentence that can be acted on.
 - **Every look at the device list shows the cache and then refreshes it.** A test bench plugs and
   swaps hardware all day, so the list has to be re-read on every look or it goes stale invisibly — and
   `xcodebuild -showdestinations` takes seconds, so waiting for it before drawing anything is what made
