@@ -312,6 +312,25 @@ static NSDictionary *xcbHandle(NSDictionary *request) {
       if (view == nil) return @{ @"ok": @0, @"note": @"that view is not in the window any more" };
       return @{ @"ok": @1, @"text": xcbLayout(view) };
     }
+    // Every view's attributes and layout in ONE request. The debugger path answers them with two
+    // expressions per view, and the helper path used to answer them with two CONNECTIONS per view —
+    // and on a phone each connection crosses `iproxy` and the cable. A batch is one connection for
+    // forty views, which is what makes a phone's read as cheap as a simulator's. The delimiters are
+    // lines of their own: `_ivarDescription` and the layout report are tab-indented, so neither can
+    // produce one by accident.
+    if ([op isEqualToString:@"details"]) {
+      NSArray *addresses = [request[@"addresses"] isKindOfClass:[NSArray class]] ? request[@"addresses"] : @[];
+      NSMutableString *out = [NSMutableString string];
+      for (NSString *address in addresses) {
+        if (![address isKindOfClass:[NSString class]]) continue;
+        UIView *view = xcbFind(address);
+        if (view == nil) continue;
+        NSString *ivar = xcbString(view, @"_ivarDescription");
+        if (ivar != nil) [out appendFormat:@"@@XCB-ATTR@@ %@\n%@\n", address, ivar];
+        [out appendFormat:@"@@XCB-LAYOUT@@ %@\n%@\n", address, xcbLayout(view)];
+      }
+      return @{ @"ok": @1, @"text": out };
+    }
     if ([op isEqualToString:@"images"]) {
       NSMutableString *out = [NSMutableString string];
       double maxPixels = [request[@"max"] isKindOfClass:[NSNumber class]] ? [request[@"max"] doubleValue] : 360;

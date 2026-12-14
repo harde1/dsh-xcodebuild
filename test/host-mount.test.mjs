@@ -126,7 +126,7 @@ function makeCtx() {
         callback({ effect: fakeEffect, skills: { register(skill) { registeredSkills.push(skill); return () => {} } } })
         return
       }
-      equal(services, ['webServer', 'connection'], 'routes are mounted behind webServer + connection')
+      equal(services, ['webServer'], 'routes are mounted behind webServer alone: the host admits requests itself')
       callback({
         effect: (cb, label) => {
           effectLabels.push(label)
@@ -549,6 +549,38 @@ if (!existsSync('/usr/bin/xcrun')) {
   const newest = await stepFor('session-known')
   equal(newest?.tool, 'xcode_doctor', 'the newest call is the step on screen')
   check(Number.isFinite(newest.at) && newest.at >= read.at, 'with the time it happened', `${newest.at} vs ${read.at}`)
+}
+
+// --- a host that has dropped `connection.requestRejection` ------------------
+//
+// DSH 0.3 admits a request itself, before any handler runs, and the service the plugin used
+// to ask is gone. The handler used to call it unconditionally, so on that host every panel
+// call threw inside the handler and the host answered the throw with an empty 400 — the
+// panel's `HTTP 400` on Search, whatever path was typed. Two shapes of "gone" are mounted
+// here: no `connection` at all, and one that throws when it is read.
+for (const shape of ['absent', 'throws']) {
+  const routes = []
+  const base = makeCtx()
+  apply({
+    ...base,
+    inject(services, callback) {
+      if (services[0] !== 'webServer') return base.inject(services, callback)
+      const webCtx = {
+        effect: (cb) => { const dispose = cb(); return typeof dispose === 'function' ? dispose : () => {} },
+        webServer: { register(route) { routes.push(route); return () => {} } },
+      }
+      if (shape === 'throws') Object.defineProperty(webCtx, 'connection', { get() { throw new Error('connection is not available') } })
+      callback(webCtx)
+    },
+  })
+  const route = routes.find((entry) => entry.path.endsWith('/projects'))
+  check(route !== undefined, `${shape}: the projects route is still registered`)
+  const empty = mkdtempSync(join(tmpdir(), 'dsh-xcodebuild-nofence-'))
+  const res = fakeResponse()
+  await route.handler(fakeRequest({ body: JSON.stringify({ path: empty }) }), res)
+  equal(res.statusCode, 200, `${shape}: a panel call is answered, not refused with 400`)
+  equal(JSON.parse(res.body).root, empty, `${shape}: and it answers for the path it was given`)
+  rmSync(empty, { recursive: true, force: true })
 }
 
 console.log(`${checks - failures}/${checks} checks passed`)

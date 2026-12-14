@@ -1067,6 +1067,65 @@ section('clear empties the output log, not the filter')
     'the filter query carries the clear baseline to the host')
 }
 
+section('a read answered by the app\u2019s own helper says so, not that no debugger is attached')
+{
+  const answer = {
+    ok: true,
+    probe: true,
+    readAt: Date.now(),
+    note: 'read live, without a debugger: the helper this app is already running answered, and nothing was stopped or attached',
+    // What the host returns when a helper was adopted: no debugger session exists at all.
+    session: { state: 'idle', detail: '', pid: 4321, target: 'HIDProbe', attached: null, lineCount: 0, next: 1, firstAvailable: 1, probe: true },
+    timing: { adoptMs: 6, readMs: 210, exportMs: 12 },
+    target: { kind: 'simulator', destination: 'platform=iOS Simulator,id=s', process: 'HIDProbe', bundleId: 'com.example.HIDProbe', runId: null },
+    views: 1,
+    depth: 0,
+    classes: [{ className: 'UIWindow', count: 1 }],
+    shown: 1,
+    truncated: false,
+    records: [{ depth: 0, className: 'UIWindow', address: '0x1', frame: { x: 0, y: 0, width: 390, height: 844 }, text: '', hidden: false, attributes: {} }],
+    styles: {},
+    images: {},
+    imageQueue: [],
+  }
+  serve({
+    state: () => ({ workspace: '/tmp', activeRunId: null, runs: [] }),
+    detect: (body) => ({ kind: 'workspace', root: '/tmp', location: body.path, name: 'P', schemes: [], configurations: [], sweetpadDefaults: {} }),
+    destinations: () => ({ destinations: [] }),
+    // The state poll answers for the same helper the read did: the head is drawn from what the
+    // poll reports, so a mock that says `active: false` here would test a host that does not exist.
+    lldb: (body) => (body.op === 'view' ? answer : { active: true, mine: false, session: answer.session, next: 1, firstAvailable: 1, lines: [] }),
+  })
+  const instance = mount({})
+  const overlay = instance.components.get('dsh-xcodebuild-panel')
+  const toggle = instance.components.get('dsh-xcodebuild-toggle')
+  const { container } = await render([
+    React.createElement(overlay.component, { key: 'overlay' }),
+    React.createElement(toggle.component, { key: 'toggle', sessionId: 'sess-helper-only' }),
+  ])
+  await act(async () => {
+    container.querySelector('.xcb-trigger').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  })
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 700)) })
+  // The drawer is closed until it is asked for, and View Hierarchy lives in it.
+  await act(async () => {
+    document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true }))
+  })
+  const read = buttonNamed(container, 'View Hierarchy')
+  check(read !== undefined, 'View Hierarchy is offered once the drawer is open')
+  await act(async () => {
+    propsOf(read).onClick()
+    await new Promise((resolve) => setTimeout(resolve, 150))
+  })
+  const stateLine = container.querySelector('.xcb-lldb-state')?.textContent ?? ''
+  check(stateLine.includes('app 内助手') && stateLine.includes('4321'),
+    'the head names the helper that answered, and its pid', stateLine)
+  check(!stateLine.includes('no session') && !/\bidle\b/.test(stateLine), 'not `no session` and not `idle`', stateLine)
+  const timing = container.querySelector('.xcb-lldb-timing')?.textContent ?? ''
+  check(timing.includes('无调试器'), 'and the read says it needed no debugger', timing)
+  check(/22[0-9]ms/.test(timing), 'with the milliseconds it took', timing)
+}
+
 section('opening the LLDB drawer does not show the view-tree section, even with a tree cached')
 {
   const cached = {
@@ -3870,10 +3929,17 @@ section('the LLDB drawer')
     check(scrubber !== null, 'the zoom percentage is a control of its own beside the canvas')
     const zoomText = () => scrubber.textContent
     const scaleOf = () => Number(/scale\(([-\d.]+)\)/.exec(world.style.transform)?.[1])
+    // The camera's pan is the FIRST translate in the transform (the last one is the view centre).
+    // A newer jsdom serialises `translate(0px, 0px)` as `translate(0px)`, so the second argument is
+    // optional and an omitted one is zero.
     const panOf = () => {
-      const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)/.exec(world.style.transform)
-      return { x: Number(match?.[1]), y: Number(match?.[2]) }
+      const match = /translate\(([-\d.]+)px(?:,\s*([-\d.]+)px)?\)/.exec(world.style.transform)
+      return { x: Number(match?.[1]), y: Number(match?.[2] ?? 0) }
     }
+    // The transform is read back from the DOM, and a newer jsdom keeps CSS lengths as whole pixels
+    // (`131.99999px` is stored as `132px`). A pan held in points and read back after a zoom is
+    // therefore good to half a pixel on screen, which is `0.5 / scale` in points — not to 1e-6.
+    const SCREEN_PX = 0.5
     // A plain Event with the wheel's own fields on it: what the handler reads is deltaY / deltaX /
     // deltaMode / ctrlKey, and this says so without depending on jsdom having a WheelEvent at all.
     const wheelOver = (props) => {
@@ -3893,16 +3959,16 @@ section('the LLDB drawer')
     check(zoomText() !== zoomBefore, 'a pinch — a wheel with ctrlKey — is what zooms', [zoomBefore, zoomText()])
     // The pan is held in the window's points, so a zoom keeps the same spot of the window in the
     // middle: on screen the offset grows with the scale, in points it does not move.
-    check(Math.abs(panOf().y / scaleOf() - (panBefore.y + 120) / scaleBefore) < 1e-6, 'and it leaves the camera where it was', [panOf(), scaleOf()])
+    check(Math.abs(panOf().y / scaleOf() - (panBefore.y + 120) / scaleBefore) < SCREEN_PX / scaleOf(), 'and it leaves the camera where it was', [panOf(), scaleOf()])
     // The stage is a scroll view over everything the tree holds, not only the window, and it stops at
     // that content's edge. In jsdom the floating columns measure 0 wide, so the open middle is the
     // stage's middle and the translate is the pan itself, in points times the scale.
     // RECORDS: window 390 × 844 at 0,0; the farthest frame ends at y = 55 + 747 = 802, inside it, so
     // the content's bottom is the window's: a long slide up stops with y = 844 at the middle.
     await act(async () => { for (let i = 0; i < 40; i += 1) wheelOver({ deltaX: 0, deltaY: 400, deltaMode: 0, ctrlKey: false, metaKey: false }) })
-    check(Math.abs(panOf().y / scaleOf() - (422 - 844)) < 1e-6, 'a long slide stops with the content\'s edge at the middle of the stage', [panOf(), scaleOf()])
+    check(Math.abs(panOf().y / scaleOf() - (422 - 844)) < SCREEN_PX / scaleOf(), 'a long slide stops with the content\'s edge at the middle of the stage', [panOf(), scaleOf()])
     await act(async () => { for (let i = 0; i < 40; i += 1) wheelOver({ deltaX: 0, deltaY: -400, deltaMode: 0, ctrlKey: false, metaKey: false }) })
-    check(Math.abs(panOf().y / scaleOf() - 422) < 1e-6, 'and back the other way, the top reaches the middle, so the top of the window can be scrolled into view', [panOf(), scaleOf()])
+    check(Math.abs(panOf().y / scaleOf() - 422) < SCREEN_PX / scaleOf(), 'and back the other way, the top reaches the middle, so the top of the window can be scrolled into view', [panOf(), scaleOf()])
     // When the stage changes size (the drawer resized, a column shown or hidden) the view goes back to
     // the middle of the content, wherever it had been slid to.
     const stageWidth = Object.getOwnPropertyDescriptor(dom.window.HTMLElement.prototype, 'clientWidth')

@@ -11,6 +11,7 @@ import {
   attributesExpression, constraintsExpression, editableDescriptor, editExpression,
   editSucceeded, colorToHex, parseConstraintsReport, parseHexColor, parseIvarDescription,
 } from '../lib/view-attributes.js'
+import { parseDetailSections } from '../lib/view-details.js'
 
 let failures = 0
 function check(ok, label, detail = '') {
@@ -266,6 +267,37 @@ section('the layout report parses into the rows the panel shows')
   eq(parseConstraintsReport('error: no such thing'), null, 'and neither is an error')
   const empty = parseConstraintsReport('MASK 0\nAMBIGUOUS 0\nOWN 0\nREF 0')
   eq(empty.own.length + empty.referencing.length, 0, 'a view with no constraints reports none rather than failing')
+}
+
+// The batched answer a phone's helper sends: every view's attributes and layout in one connection.
+// Splitting it wrongly would give a view another view's constraints, which is worse than not reading
+// it at all, so the delimiters are checked against the shapes the two texts can actually contain.
+{
+  const text = [
+    '@@XCB-ATTR@@ 0x100',
+    '<UILabel: 0x100>:',
+    'in UIView:',
+    '\t_attributes (struct): {',
+    '\t\ttext (NSString*): @"@@XCB-LAYOUT@@ 0x999"',
+    '\t}',
+    '@@XCB-LAYOUT@@ 0x100',
+    'MASK 0',
+    'AMBIGUOUS 0',
+    '@@XCB-ATTR@@ 0x200',
+    '<UIView: 0x200>:',
+    '@@XCB-LAYOUT@@ 0x200',
+    'MASK 1',
+  ].join('\n')
+  const sections = parseDetailSections(text)
+  eq(sections.map((section) => `${section.address}:${section.kind}`).join(' '),
+    '0x100:ATTR 0x100:LAYOUT 0x200:ATTR 0x200:LAYOUT', 'a batch splits into one section per view and kind')
+  eq(sections[0].text.split('\n')[0], '<UILabel: 0x100>:', 'an attribute section keeps its own view header')
+  check(sections[0].text.includes('@@XCB-LAYOUT@@ 0x999'), 'and a value that merely looks like a delimiter stays inside its section')
+  eq(sections[1].text.trim(), 'MASK 0\nAMBIGUOUS 0', 'a layout section is the report and nothing else')
+  eq(parseDetailSections('').length, 0, 'an empty answer has no sections')
+  eq(parseDetailSections('@@XCB-ATTR@@ not-an-address\nignored').length, 0, 'and a malformed delimiter is not a section')
+  // A view the helper could not find simply has no section, which the caller reads as "not read".
+  eq(parseDetailSections('@@XCB-ATTR@@ 0x300\n<UIView: 0x300>:').length, 1, 'a view with only one of the two is still one section')
 }
 
 console.log(failures === 0 ? '\nall view-attribute checks passed' : `\n${failures} FAILED`)

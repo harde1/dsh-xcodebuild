@@ -1,9 +1,104 @@
 # Changelog
 
-## Unreleased
+## 0.6.26
 
 ### Fixed
 
+- **The panel runs on React 19, the client runtime DSH 0.3 ships.** The host now provides React 19.3
+  to client plugins and no longer supports 18. The panel was exercised against it for the first time
+  (the client suite, with React 19.3.1): 21,679 `Encountered two children with the same key`
+  warnings, and a rendering that React 19 documents as unsupported when it happens — duplicated or
+  omitted rows. Three causes, all in `lib/client.js`:
+  - the canvas bar keyed its `边框` checkbox `outline`, the same key as the `图层树` toggle in the
+    same array, and the two constraint lists in the layout pane both keyed `list` (and their two
+    `none` notes both `none`). They are now `borders`, `list-own`/`list-ref` and `none-own`/`none-ref`;
+  - the build log and the LLDB transcript use the host's line number as the row key. A host that
+    restarts under a panel which keeps its window starts numbering at 0 again, and the same numbers
+    arrived a second time as new rows. A line at or below the number the panel already holds is the
+    host repeating itself and is no longer appended.
+  After the change the same suite raises none.
+- **The read-cost row is drawn for every read, not only one that brought attributes with it.** The
+  timing and the "no debugger" mark were stored inside the branch that handles the prefetched
+  details, so a read that answered with a tree and nothing else showed neither. `adoptMs` — the time
+  to find the helper the app was already running, which is the whole cost of an adopted read — was
+  also left out of the total.
+
+### Changed
+
+- `package.json` no longer lists `connection` under `dshHostRuntime.server.optionalServices`: the
+  plugin does not inject it any more (0.6.25). `test/client-interaction.test.mjs` runs against React
+  19, reads the camera's pan from a transform that a newer jsdom serialises as `translate(0px)`, and
+  compares it to half a pixel, which is all that jsdom keeps of a CSS length; the helper-read test
+  now opens the LLDB drawer before it presses View Hierarchy, as a user has to.
+
+## 0.6.25
+
+### Fixed
+
+- **The panel works on a host that has no `connection.requestRejection`.** DSH 0.3 admits a request
+  itself before any route handler runs, and the service the plugin asked first is gone (the upgrade
+  guide `connection-page-peer` lists `requestRejection` among what was removed). Every panel route
+  called it unconditionally, so on that host the handler threw a `TypeError` before reading the
+  request, and the host answers a throwing handler with an empty `400` — which the panel could only
+  show as `HTTP 400`, on Search and on every other call, whatever path was typed. The routes now mount
+  behind `webServer` alone, and ask `requestRejection` only when the host still has one, so older
+  hosts keep their Host/Origin fence and newer ones rely on their own admission. Measured: the typed
+  path `/Users/mac/Project/workSpace/OldProject` finds `Enshi/Enshi.xcworkspace` and detects 70 schemes
+  when the handler is reached; the failure was before it. `test/host-mount.test.mjs` now mounts a host
+  with no `connection` and one whose `connection` throws when read, and calls the real `projects`
+  handler on both.
+
+## 0.6.24
+
+### Added
+
+- **A view-tree read finds the helper the app is already running, without attaching a debugger.**
+  The helper lives as long as the app process, and the debugger is only needed to put it there — but
+  the host forgot it on every restart, so each new host session attached all over again: measured
+  8.5 s on a simulator before the first byte of the tree, 15–23 s on a phone. The port is no longer a
+  secret held by whoever injected it: a phone's helper always listens on the same port, and a
+  simulator's derives from the app's own identity (`probeKnownPort`), so any later host can ask the
+  obvious question and adopt it. Measured on the same simulator app, a read from a fresh host went
+  from **8.5 s to 257 ms**, with nothing attached and nothing stopped. A port that is already taken
+  is not a failure — the injection falls back to any free port, and the read attaches and injects
+  exactly as before.
+- **A phone's read asks for every view's attributes and layout in ten requests, not eight hundred.**
+  The helper answers one request per connection, and on hardware every connection crosses `iproxy`
+  and the cable — so a 400-view tree used to cost up to 800 of them, which is what made a phone's
+  read slower than the same read on a simulator. The helper now takes a `details` op with a list of
+  addresses and answers all of them in one connection (`@@XCB-ATTR@@ <address>` /
+  `@@XCB-LAYOUT@@ <address>` sections, split by `parseDetailSections` and fed to the same parsers as
+  the debugger path). A phone asks for 40 views at a time; a simulator keeps the one-request-per-view
+  loop, because a loopback connection is free there and batching measured no faster.
+- **The helper's build cache is keyed by its source, not by the source's path.** The path does not
+  change when the source does, so the first helper a machine ever compiled was reused for the life of
+  the cache: an improved helper never reached a phone that already had the old one, and the host
+  answered `no such op` for an op it had just written. Editing `lib/probe/xcb-probe.m` now rebuilds.
+- **The stats row says what a read cost, and what it waited for.** A read returns
+  `timing: {attachMs, adoptMs, helperMs, readMs, exportMs}`, and the panel shows the total with the
+  breakdown in its tooltip — `0.3s · 无调试器` when the app answered for itself. Attach time and
+  helper time are the difference between a panel that is slow and one that looks slow, and until now
+  they were indistinguishable from a screenshot.
+
+### Fixed
+
+- **An install the device could not verify is checked against the bundle on disk, and tried once more
+  if the bundle is fine.** The phone answers `ApplicationVerificationFailed` / `0xe8008001` both for a
+  bundle that is really mis-signed and for one it received while it was still being written — a second
+  build into the same DerivedData, or an indexing build overwriting the product — and the two read the
+  same there. Measured on an iPhone X (iOS 16.7.12): a run failed with `Failed to verify code signature
+  … 0xe8008001`, while the very same `.app` verified with `codesign --verify --deep --strict` (64 nested
+  items, one identity, a profile that lists the device and expires in 2027) and installed on the next
+  attempt. On either channel, `ideviceinstaller` or `devicectl`, that failure now runs the same
+  `codesign --verify` the device would, and only a bundle that verifies is installed again, after three
+  seconds; one that does not has its real signing problem printed instead of an identical second
+  failure. Nothing else is retried.
+- **A hardware run's temperature-tagged log is kept on disk.** The `[T=…]` tags only lived in the
+  panel's ring, which is capped and dies with the host, while the report's `sed` commands pointed at the
+  launcher's console — a file that carries no tag and no host clock for build lines — so the slice they
+  printed could not show the temperature at all. Every tagged line is now also appended, prefixed with
+  the host clock (`HH:MM:SS.mmm`), to `<run>-<start>-thermal.log`, the window report is written to the
+  end of it, its `sed` commands point at it, and `run`'s summary carries it as `thermal.log`.
 - **A helper is never handed to `devicectl` without the app's name.** `devicectl device info files`
   and `devicectl device copy to` both resolve the app's container from the bundle id they are given,
   and an empty one is a malformed request rather than a missing answer: the command answers `Invalid
@@ -14,6 +109,9 @@
   command is built, and the probe reports `no bundle id is known for this app, so the helper has nowhere
   to be put: run the app once, or pass bundleId` instead. The probe is an optimization, so a read is
   never blocked by it — it falls back to the debugger exactly as before.
+- **A read that is answered by a helper no longer reports a session it does not have.** The adopted
+  path answers `session` as the idle one it is, instead of the last attached session's pid — which on
+  a relaunched app was a pid that no longer existed.
 
 ## 0.6.23
 

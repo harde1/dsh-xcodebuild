@@ -23,7 +23,7 @@ import { spawn } from 'node:child_process'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
-import { installerDialect, installerRejectedCommandLine, legacyInstallArgv } from '../lib/legacy-install.js'
+import { installVerificationFailed, installerDialect, installerRejectedCommandLine, legacyInstallArgv } from '../lib/legacy-install.js'
 import { resolveTool } from '../lib/index.js'
 
 const here = dirname(fileURLToPath(import.meta.url))
@@ -262,6 +262,20 @@ if (installer === null) {
     'and it fails on the probe\'s missing device or path instead, which means the line parsed', output.slice(0, 200))
   console.log(`  ${dialect}: ${argv.slice(argv.indexOf('-u'), argv.indexOf('-u') + 3).join(' ')} …  → ${output.split('\n')[0]}`)
 }
+
+// -- a signature the device could not verify ------------------------------------------------
+// The two real outputs of the same failure on an iPhone X (iOS 16.7.12): the classic
+// installer's line and the modern one. Both carry the device's own code.
+console.log('\n== signature verification failure ==')
+check(installVerificationFailed('ERROR: Install failed. Got error "ApplicationVerificationFailed" with code 0xe8008001: Failed to verify code signature of /var/installd/Library/Caches/com.apple.mobile.installd.staging/temp.JKcrr8/extracted/蜜语-Dev.app : 0xe8008001 (An unknown error has occurred.)'),
+  'the classic installer\'s verification failure is recognised')
+check(installVerificationFailed('ERROR: The application could not be verified (0xe8008001)'),
+  'the bare code alone is recognised')
+check(!installVerificationFailed('Install: Complete'), 'a successful install is not a verification failure')
+check(!installVerificationFailed('ideviceinstaller: invalid option -- i\nUsage: ideviceinstaller OPTIONS'),
+  'a refused command line is not a verification failure')
+check(!installVerificationFailed(''), 'empty output is not a verification failure')
+check(!installVerificationFailed(undefined), 'a missing output is not a verification failure')
 
 console.log(`\n${checks - failures}/${checks} checks passed`)
 if (failures > 0) {

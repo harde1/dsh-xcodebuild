@@ -18,7 +18,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   PROBE_LIB, PROBE_MIN_IOS, buildProbe, developmentIdentity, parseContainerPath, probeArch,
-  probeBuildCommand, probeCacheKey, probeContainerCommand, probeContainerRefusal, probeCopyCommand, probeInjectExpression, probePortFromText,
+  PROBE_DEVICE_PORT, probeBuildCommand, probeCacheKey, probeContainerCommand, probeContainerRefusal, probeCopyCommand, probeInjectExpression,
+  probeKnownPort, probePortFromText,
   probeSdk, probeSignCommand, probeSourcePath,
 } from '../lib/probe.js'
 import { probePing, probeRequest, probeText } from '../lib/probe-link.js'
@@ -35,6 +36,22 @@ function check(cond, label, detail) {
 }
 function equal(actual, expected, label) {
   check(actual === expected, label, `actual: ${JSON.stringify(actual)} expected: ${JSON.stringify(expected)}`)
+}
+
+// --- which port a helper listens on ----------------------------------------
+//
+// This is how a host that never injected the helper still finds it: the port is a function of the app,
+// not of whoever happened to inject it. Without it, every new host session attached a debugger to an
+// app that was already answering — measurably 8.5 s on a simulator, 15–23 s on a phone — to learn what
+// one socket connection answers in a millisecond.
+{
+  const phone = probeKnownPort({ kind: 'device', key: 'device|udid|com.example.app|' })
+  equal(phone, PROBE_DEVICE_PORT, 'a phone always listens on the one port iproxy forwards')
+  const sim = probeKnownPort({ kind: 'simulator', key: 'simulator|udid|com.example.app|' })
+  check(Number.isInteger(sim) && sim >= 41000 && sim < 48800, 'a simulator listens in the private range, clear of the phone port', String(sim))
+  equal(probeKnownPort({ kind: 'simulator', key: 'simulator|udid|com.example.app|' }), sim, 'the same app always derives the same port')
+  check(probeKnownPort({ kind: 'simulator', key: 'simulator|udid|com.example.other|' }) !== sim, 'and a different app derives a different one')
+  check(probeKnownPort({ kind: 'simulator', key: '' }) !== PROBE_DEVICE_PORT, 'even with no identity to derive from it stays out of the phone\u2019s way')
 }
 
 // --- how it is built ------------------------------------------------------
@@ -89,7 +106,8 @@ function equal(actual, expected, label) {
 {
   const dir = mkdtempSync(join(tmpdir(), 'xcb-probe-test-'))
   const source = join(dir, 'xcb-probe.m')
-  writeFileSync(source, 'int xcb_probe_start(int port) { return port; }\n')
+  const sourceText = 'int xcb_probe_start(int port) { return port; }\n'
+  writeFileSync(source, sourceText)
   const cacheDir = join(dir, 'cache')
 
   const refused = buildProbe({
@@ -104,7 +122,7 @@ function equal(actual, expected, label) {
   const lied = buildProbe({ platform: 'simulator', arch: 'arm64', sdkPath: '/sdk', cacheDir, source, spawnFn: () => ({ status: 0, stdout: '', stderr: '' }) })
   check(!lied.ok, 'a compiler that wrote nothing is not a build')
 
-  const output = join(cacheDir, probeCacheKey({ source, sdkPath: '/sdk', platform: 'simulator', arch: 'arm64' }), PROBE_LIB)
+  const output = join(cacheDir, probeCacheKey({ source, content: sourceText, sdkPath: '/sdk', platform: 'simulator', arch: 'arm64' }), PROBE_LIB)
   const built = buildProbe({
     platform: 'simulator', arch: 'arm64', sdkPath: '/sdk', cacheDir, source,
     spawnFn: (command, args) => {
@@ -113,6 +131,17 @@ function equal(actual, expected, label) {
     },
   })
   check(built.ok && built.path === output, 'a build that worked is answered with the path', built.path)
+  // The bug this pins: the cache was keyed by the source PATH, which does not change when the source
+  // does, so an improved helper never reached an app that had already been given the old one.
+  const cached = buildProbe({ platform: 'simulator', arch: 'arm64', sdkPath: '/sdk', cacheDir, source, spawnFn: () => ({ status: 0, stdout: '', stderr: '' }) })
+  check(cached.ok && cached.cached === true, 'the same source is served from the cache', JSON.stringify(cached))
+  writeFileSync(source, `${sourceText}// one more line\n`)
+  const edited = buildProbe({
+    platform: 'simulator', arch: 'arm64', sdkPath: '/sdk', cacheDir, source,
+    spawnFn: (command, args) => { writeFileSync(args[args.indexOf('-o') + 1], 'mach-o'); return { status: 0, stdout: '', stderr: '' } },
+  })
+  check(edited.ok && edited.cached === false && edited.path !== cached.path,
+    'and an EDITED source is compiled again rather than served the old helper', JSON.stringify({ cached: edited.cached, path: edited.path }))
   equal(built.cached, false, 'and is reported as a fresh build')
   let compiled = 0
   const again = buildProbe({

@@ -19,6 +19,8 @@
 // of that can be exercised here.
 
 import { apply } from '../lib/index.js'
+import { probeText } from '../lib/probe-link.js'
+import { parseDetailSections } from '../lib/view-details.js'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -93,6 +95,7 @@ const INFO_PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 </plist>
 `
 
+let elapsed = 0
 let failures = 0
 let checks = 0
 const check = (condition, label, detail) => {
@@ -250,6 +253,26 @@ check(cardStyle?.radius === 12, 'the styles carry the card\'s corner radius',
   `${JSON.stringify(cardStyle)} · keys ${JSON.stringify(Object.keys(first?.styles ?? {}).slice(0, 4))} · address ${card.address}`)
 check(labelStyle?.fontSize === 20, 'and the label\'s font size', JSON.stringify(labelStyle))
 
+// The batched details op: a phone pays for every connection (it crosses iproxy and the cable), so
+// every view's attributes and layout are asked for in ONE of them. Checked here against a live app,
+// because the helper has to answer it — and a helper too old to know it says `no such op`, which is
+// the fallback the host relies on.
+{
+  const state = await route('state', { sessionId: 'probe-live', workspace })
+  const port = state?.probe?.port
+  check(Number.isInteger(port) && port > 0, 'the helper says which port it is on', JSON.stringify(state?.probe))
+  const asked = await probeText({ port, op: 'details', params: { addresses: [card.address, label.address, '0xdeadbeef'] }, timeoutMs: 20000 })
+  check(asked.ok, 'and it answers a batched details request', asked.note)
+  const sections = parseDetailSections(asked.text)
+  const attrOf = (address) => sections.find((section) => section.address.toLowerCase() === String(address).toLowerCase() && section.kind === 'ATTR')
+  const layoutOf = (address) => sections.find((section) => section.address.toLowerCase() === String(address).toLowerCase() && section.kind === 'LAYOUT')
+  check(attrOf(label.address) !== undefined && attrOf(label.address).text.includes('UILabel'),
+    'with one attribute section per view asked for', sections.map((section) => `${section.address}:${section.kind}`).join(' '))
+  check(layoutOf(label.address) !== undefined && /^MASK \d/m.test(layoutOf(label.address).text),
+    'and one layout section per view, in the shape the debugger prints')
+  check(attrOf('0xdeadbeef') === undefined, 'a view that is not in the window is simply absent, not an error')
+}
+
 // The whole point, proved from inside the app: the label the app rewrites ten times a second has
 // moved between two reads. A stopped app's label does not.
 await new Promise((resolve) => setTimeout(resolve, 700))
@@ -292,6 +315,22 @@ check(again?.probe === true, 'letting it go makes the next read live again, with
 const status = await route('lldb', { op: 'state' })
 check(status?.session?.state === 'running', 'and the debugger is left with the app running', JSON.stringify(status?.session?.state))
 
+// The helper outlives the debugger, and any later host can find it again by asking the port its app
+// derives. This is the check for the 8.5 s every fresh host used to spend attaching to an app that
+// was already answering: once the debugger is gone, a read must not need one at all.
+{
+  await route('lldb', { op: 'detach', ...target })
+  const t = Date.now()
+  const adopted = await route('lldb', { op: 'view', ...target, fresh: true, details: true })
+  elapsed = Date.now() - t
+  check(adopted?.ok === true, 'a read after the debugger let go still reads the tree', adopted?.note)
+  check(adopted?.probe === true && adopted?.timing?.attachMs === undefined,
+    'and it finds the helper the app is already running, without attaching anything',
+    JSON.stringify({ probe: adopted?.probe, timing: adopted?.timing, note: adopted?.note }))
+  check(typeof adopted?.note === 'string' && adopted.note.includes('without a debugger'), 'saying so', adopted?.note)
+  check(elapsed < 3000, 'in well under the seconds an attach costs', `${String(elapsed)} ms`)
+}
+
 // Released before the app is asked to go away. `simctl terminate` against an app that still has an
 // lldb attached does not return — measured here, three times — which is one more reason the
 // debugger is never left attached to an app nobody is reading any more.
@@ -308,3 +347,6 @@ if (failures > 0) {
   process.exit(1)
 }
 console.log('probe live OK')
+// Nothing here is left running on purpose, but a spawned simulator or a socket may still hold the
+// event loop open: a test that printed its result and then hung is a test nobody can run in a loop.
+process.exit(failures === 0 ? 0 : 1)

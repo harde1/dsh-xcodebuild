@@ -339,8 +339,21 @@ decisions, it never touches Lookin's protocol or its server, and it is loaded on
 plugin is already debugging. Measured against a test app on an iPhone 17 Pro simulator: the injection
 itself is ~250 ms, the first read of a session 12 s (attaching the debugger, building the helper,
 reading the tree and every view's attributes and layout once, and writing the Lookin file), and every
-read after it ~230 ms — with the app never stopped, which its own ticking label proves between reads. All of
-that is measured on a simulator, where the whole path is exercised. On a phone the helper itself is
+read after it ~230 ms — with the app never stopped, which its own ticking label proves between reads.
+A read no longer has to be the first one of a host process to be fast: the port a helper listens on is
+derived from the app rather than remembered (`probeKnownPort`), so a host that never injected anything
+finds the helper that is already there. Measured on the same simulator, a read from a fresh host went
+from 8.5 s (attach included) to 257 ms, with no debugger involved — and every read reports where its
+milliseconds went as `timing: {adoptMs, attachMs, helperMs, readMs, exportMs}`, which the stats row
+shows beside the tree.
+
+On hardware the cable is what costs: the helper answers one request per connection, and every
+connection on a phone crosses `iproxy` and USB, so a 400-view tree used to take up to 800 of them for
+its attributes and layout alone. A phone now asks for forty views per request (`details`, split by
+`parseDetailSections`), which is ten connections for that same tree; a simulator keeps one request per
+view, because a loopback connection costs nothing there. The helper's build cache is keyed by the
+source's content, so an edited helper is rebuilt and re-injected instead of the old one being reused
+for the life of the cache. All of that is measured on a simulator, where the whole path is exercised. On a phone the helper itself is
 built and signed here (arm64, `Apple Development`), but the parts only a phone can exercise — copying
 it into the app's data container, reaching it through `iproxy`, and a signature that phone accepts —
 have not been run against hardware yet, so a failure there names the signature rather than guessing.
@@ -855,7 +868,9 @@ it.
   note and section to a plain line; and a run that cannot read a temperature says why once and carries
   on, because a measurement that was never taken is information about the run, not a reason for it to
   fail. A simulator has no battery and is told so; a phone with no `pymobiledevice3` gets that tool's
-  install line. The samples are also written per run as a CSV, which is what the window analysis reads.
+  install line. The samples are also written per run as a CSV, which is what the window analysis reads. The
+  tagged lines themselves are appended to `<run>-<start>-thermal.log` with the host clock in front, and
+  that file — not the launcher's untagged console — is what the window report's `sed` commands slice.
 - **Each workspace's panel is its own.** State is kept per session rather than shared, so opening a
   panel in one project never shows another's scheme, build or log; and a run records the workspace that
   started it, so the panel only ever lists — or silently adopts — its own. A run started by a *tool*
@@ -1020,7 +1035,9 @@ ln -sfn "/Applications/DSH Desktop.app/Contents/Resources/app/node_modules/@deep
 
 ## Security
 
-The panel's routes are served by the profile's `webServer`, and every request is put through the
-composition's `connection.requestRejection` first — the Host/Origin fence that defeats DNS
-rebinding and cross-site calls, plus the browser auth cookie. No bespoke trust logic lives here, so
+The panel's routes are served by the profile's `webServer`, and the composition's own fence guards
+them — the Host/Origin check that defeats DNS rebinding and cross-site calls, plus the browser
+credential. On DSH 0.3 and later the host admits a request before a handler runs (a route with no
+`auth` field is `required`), so the plugin asks nothing; on an older host it asks
+`connection.requestRejection` first, and only if that exists. No bespoke trust logic lives here, so
 it cannot drift away from the rest of the GUI.
