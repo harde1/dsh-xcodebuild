@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.28
+
+### Added
+
+- **A switch picks which framework reads the view tree, and LookServer is the default.** The LLDB
+  drawer head now carries a two-state control — `LookServer` (the in-app helper: it answers over its
+  socket, the app keeps running, and the first read only attaches once to load it) and `LLDB` (the
+  debugger's own expressions: it attaches and stops the app for the read). The choice is remembered
+  in localStorage and sent as `treeSource` on each read request; the host's `treeSourceOf` treats
+  anything other than the exact value `'lldb'` as the default, so an older panel that sends nothing
+  — and the model's own `xcode_lldb` tool — still uses LookServer. In `LLDB` mode the host skips the
+  probe completely: no adoption of a running helper and no injection, both for the tree read and for
+  the attributes, layout and edit reads, all of which fall through to their existing LLDB paths.
+  When LookServer is chosen but the helper cannot be used, the old fallback to the debugger still
+  applies. `test/probe.test.mjs` pins the decision and `test/client-interaction.test.mjs` pins the
+  switch and the requests it sends.
+
 ## 0.6.27
 
 ### Added

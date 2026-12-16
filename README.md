@@ -338,7 +338,16 @@ or a version of the helper this plugin does not know. Any of those falls back to
 why; the status row says which of the two is in use — `读视图不停 App` when the app is answering for
 itself, and `调试器读取：<reason>` when it is not. The helper is deliberately small: it makes no
 decisions, it never touches Lookin's protocol or its server, and it is loaded only into an app this
-plugin is already debugging. Measured against a test app on an iPhone 17 Pro simulator: the injection
+plugin is already debugging.
+
+**Choosing the reader.** The drawer head carries a two-state switch: `LookServer` (the in-app helper,
+the default) and `LLDB` (the debugger's own expressions). `LookServer` is what the paragraphs above
+describe — the helper answers over the socket and the app is not stopped for the read, though the
+first read still attaches once to load it. `LLDB` skips the helper entirely: the tree, attributes,
+layout and edits are all read and written through the debugger, which stops the app for each read.
+The choice is remembered per browser (`dsh-xcodebuild:treeSource`) and rides on each read request
+as `treeSource` (`'helper'` or `'lldb'`); the model's tool and any older panel that sends nothing
+get the default, LookServer. Measured against a test app on an iPhone 17 Pro simulator: the injection
 itself is ~250 ms, the first read of a session 12 s (attaching the debugger, building the helper,
 reading the tree and every view's attributes and layout once, and writing the Lookin file), and every
 read after it ~230 ms — with the app never stopped, which its own ticking label proves between reads.
