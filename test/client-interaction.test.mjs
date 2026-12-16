@@ -244,8 +244,9 @@ function mount({ dock, sidebarRight, seatOrder, services } = {}) {
     betterSidebar: service === undefined ? null : { betterSidebar: service, effect: scopeEffect },
     sidebarRightTabs: registry === undefined ? null : { sidebarRightTabs: registry, effect: scopeEffect },
     inputTriggers: services?.inputTriggers === undefined ? null : { inputTriggers: services.inputTriggers, effect: scopeEffect },
+    configForms: services?.configForms === undefined ? null : { configForms: services.configForms, effect: scopeEffect, slots: ctx.slots },
   }
-  for (const key of seatOrder ?? ['sidebarRightTabs', 'betterSidebar', 'inputTriggers']) {
+  for (const key of seatOrder ?? ['sidebarRightTabs', 'betterSidebar', 'inputTriggers', 'configForms']) {
     const call = pending.find((entry) => entry.services.includes(key) && scopes[key] !== null && entry.done !== true)
     if (call === undefined) continue
     call.done = true
@@ -1123,9 +1124,26 @@ section('the Xcode button opens the selected project, and says why when it canno
   check(xcodeButton() === undefined, 'with no project selected there is nothing to open, so no Xcode button')
 }
 
-section('the tree-source switch picks the reader, and LookServer is the default')
+section('the tree-source setting lives on the plugin manager page, not in the panel')
 {
   dom.window.localStorage.clear()
+  let snapshot = { status: 'ready', value: { treeSource: 'helper' }, base: undefined, user: undefined, revision: 3, writable: true }
+  const listeners = new Set()
+  const writes = []
+  const asked = []
+  let acceptWrites = true
+  const form = {
+    getSnapshot: () => snapshot,
+    subscribe: (listener) => { listeners.add(listener); return () => { listeners.delete(listener) } },
+    set: async (field, value) => {
+      writes.push([field, value])
+      if (!acceptWrites) return false
+      snapshot = { ...snapshot, value: { ...snapshot.value, [field]: value }, revision: snapshot.revision + 1 }
+      for (const listener of [...listeners]) listener()
+      return true
+    },
+  }
+  const configForms = { get: (id) => { asked.push(id); return form } }
   const calls = serve({
     state: () => ({ workspace: '/tmp', activeRunId: null, runs: [] }),
     detect: (body) => ({ kind: 'workspace', root: '/tmp', location: body.path, name: 'P', schemes: [], configurations: [], sweetpadDefaults: {} }),
@@ -1134,51 +1152,58 @@ section('the tree-source switch picks the reader, and LookServer is the default'
       ? { ok: false, note: 'no app to read here', session: null }
       : { active: false, session: null, next: 0, firstAvailable: 1, lines: [] },
   })
-  const instance = mount({})
+  const instance = mount({ services: { configForms } })
+  equal(asked, ['dsh-xcodebuild'], 'the settings form is the Host entry the plugin row lives in')
+  const seat = instance.bySeat.get('plugins.bundle.config#dsh-xcodebuild')
+  check(seat !== undefined, 'the plugin contributes its settings card to its page in the Plugins manager')
+  const { container } = await render([React.createElement(seat.component, { key: 'settings', view: 'page' })])
+  const sourceButtons = () => Array.from(container.querySelectorAll('.xcb-lldb-src button'))
+  equal(sourceButtons().map((node) => node.textContent), ['LookServer', 'LLDB'], 'the card offers the two readers by name')
+  check(sourceButtons()[0].className.split(' ').includes('on'), 'LookServer is the one selected by default')
+  check(!sourceButtons()[1].className.split(' ').includes('on'), 'and LLDB is not')
+
+  await act(async () => { propsOf(sourceButtons()[1]).onClick(); await new Promise((resolve) => setTimeout(resolve, 20)) })
+  equal(writes, [['treeSource', 'lldb']], 'choosing LLDB saves the Host Config field')
+  check(sourceButtons()[1].className.split(' ').includes('on'), 'and the card now marks LLDB as the chosen reader')
+
+  await act(async () => { propsOf(sourceButtons()[0]).onClick(); await new Promise((resolve) => setTimeout(resolve, 20)) })
+  equal(writes[1], ['treeSource', 'helper'], 'choosing LookServer saves that value back')
+
+  acceptWrites = false
+  await act(async () => { propsOf(sourceButtons()[1]).onClick(); await new Promise((resolve) => setTimeout(resolve, 20)) })
+  check((container.querySelector('.xcb-settings-error')?.textContent ?? '').includes('保存被拒绝'), 'a refused write is shown on the card')
+  check(sourceButtons()[0].className.split(' ').includes('on'), 'and the card still shows the value the Host holds')
+  acceptWrites = true
+
+  // Read-only (a settings source that refuses writes): the choices are disabled.
+  snapshot = { ...snapshot, writable: false }
+  await act(async () => { for (const listener of [...listeners]) listener() })
+  check(sourceButtons().every((node) => node.disabled), 'a read-only setting disables both choices')
+
+  // The panel itself no longer carries the switch, and its reads no longer pick a reader.
   const overlay = instance.components.get('dsh-xcodebuild-panel')
   const toggle = instance.components.get('dsh-xcodebuild-toggle')
-  const { container } = await render([
+  const rendered = await render([
     React.createElement(overlay.component, { key: 'overlay' }),
     React.createElement(toggle.component, { key: 'toggle', sessionId: 'sess-tree-source' }),
   ])
   await act(async () => {
-    container.querySelector('.xcb-trigger').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+    rendered.container.querySelector('.xcb-trigger').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
   })
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
   await act(async () => {
     document.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'l', metaKey: true, bubbles: true }))
   })
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 60)) })
-
-  const sourceButtons = () => Array.from(container.querySelectorAll('.xcb-lldb-src button'))
-  equal(sourceButtons().map((node) => node.textContent), ['LookServer', 'LLDB'], 'the drawer head offers the two readers, by name')
-  check(sourceButtons()[0].className.split(' ').includes('on'), 'LookServer is the one selected by default')
-  check(sourceButtons()[1].className.split(' ').includes('on') !== true, 'and LLDB is not')
+  check(rendered.container.querySelector('.xcb-lldb') !== null, 'the LLDB drawer is still there')
+  check(rendered.container.querySelector('.xcb-lldb-src') === null, 'the drawer head no longer shows the reader switch')
   const viewCalls = () => calls.filter((call) => call.method === 'lldb' && call.body.op === 'view')
-  check(viewCalls().length >= 1, 'opening the drawer already asked for a tree')
-  check(viewCalls().every((call) => call.body.treeSource === 'helper'),
-    'each view request carries the default source, so the host uses the in-app helper', JSON.stringify(viewCalls().map((c) => c.body.treeSource)))
-
-  const read = buttonNamed(container, 'View Hierarchy')
-  check(read !== undefined, 'View Hierarchy is offered once the drawer is open')
-  await act(async () => {
-    propsOf(read).onClick()
-    await new Promise((resolve) => setTimeout(resolve, 60))
-  })
-  equal(viewCalls().slice(-1)[0]?.body.treeSource, 'helper', 'a press on View Hierarchy reads through LookServer by default')
-
-  await act(async () => { propsOf(sourceButtons()[1]).onClick() })
-  check(sourceButtons()[1].className.split(' ').includes('on'), 'choosing LLDB marks it on')
-  equal(dom.window.localStorage.getItem('dsh-xcodebuild:treeSource'), 'lldb', 'the choice is remembered')
-
-  await act(async () => {
-    propsOf(buttonNamed(container, 'View Hierarchy')).onClick()
-    await new Promise((resolve) => setTimeout(resolve, 60))
-  })
-  equal(viewCalls().slice(-1)[0]?.body.treeSource, 'lldb', 'and the next read asks the host for the LLDB reader')
-
-  await act(async () => { propsOf(sourceButtons()[0]).onClick() })
-  equal(dom.window.localStorage.getItem('dsh-xcodebuild:treeSource'), 'helper', 'switching back to LookServer is remembered too')
+  const read = buttonNamed(rendered.container, 'View Hierarchy')
+  await act(async () => { propsOf(read).onClick(); await new Promise((resolve) => setTimeout(resolve, 60)) })
+  check(viewCalls().length >= 1, 'the drawer asks the host for a tree')
+  check(viewCalls().every((call) => call.body.treeSource === undefined),
+    'and a read no longer chooses a reader: the Host Config decides', JSON.stringify(viewCalls().map((c) => c.body.treeSource)))
+  check(dom.window.localStorage.getItem('dsh-xcodebuild:treeSource') === null, 'nothing is kept in localStorage for this setting')
 }
 
 section('a read answered by the app\u2019s own helper says so, not that no debugger is attached')

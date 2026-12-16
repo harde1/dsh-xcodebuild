@@ -360,17 +360,18 @@ async function fakeProbe(handler) {
   }
 }
 
-// -- which reader a view-tree request asks for -----------------------------------------------
-// The panel's switch is the only thing that selects LLDB; every other caller, including the
-// model's tool and an older panel that sends nothing, gets the in-app helper (LookServer).
-check(treeSourceOf(undefined) === 'helper', 'no body: the in-app helper, the default')
-check(treeSourceOf({}) === 'helper', 'no field: the in-app helper, the default')
-check(treeSourceOf({ treeSource: 'lookserver' }) === 'helper', 'the default name is the helper')
-check(treeSourceOf({ treeSource: 'helper' }) === 'helper', 'helper is the helper')
-check(treeSourceOf({ treeSource: 'lldb' }) === 'lldb', 'only the exact lldb value selects the debugger')
-check(treeSourceOf({ treeSource: 'LLDB' }) === 'helper', 'a different case is not the switch, and falls back to the default')
-check(treeSourceOf({ treeSource: null }) === 'helper', 'null falls back to the default')
-check(treeSourceOf({ treeSource: '' }) === 'helper', 'empty falls back to the default')
+// -- which reader the plugin Config selects ---------------------------------------------------
+// `treeSourceOf` normalizes the value of the plugin's `treeSource` Config field: the exact
+// `'lldb'` selects the debugger, everything else (absent, default, a typo, a wrong case) is the
+// in-app helper, LookServer.
+check(treeSourceOf(undefined) === 'helper', 'no value: the in-app helper, the default')
+check(treeSourceOf(null) === 'helper', 'null falls back to the default')
+check(treeSourceOf('') === 'helper', 'empty falls back to the default')
+check(treeSourceOf('helper') === 'helper', 'helper is the helper')
+check(treeSourceOf('lldb') === 'lldb', 'only the exact lldb value selects the debugger')
+check(treeSourceOf('LLDB') === 'helper', 'a different case is not the switch, and falls back to the default')
+check(treeSourceOf('lookserver') === 'helper', 'the default name is the helper')
+check(treeSourceOf({}) === 'helper', 'anything else falls back to the default')
 
 console.log(`${String(checks - failures)}/${String(checks)} checks passed`)
 if (failures > 0) process.exit(1)

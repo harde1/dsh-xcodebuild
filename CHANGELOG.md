@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.29
+
+### Changed
+
+- **The LookServer / LLDB view-tree switch moved out of the build panel into the plugin's page in
+  the Plugins manager.** The LLDB drawer head no longer carries it. The setting is the plugin row's
+  `treeSource` Config field (volatile, `'helper'` by default, or `'lldb'`), shown as a two-state card
+  contributed to the `plugins.bundle.config` slot — rendered on the dsh-xcodebuild bundle page beside
+  the enable and uninstall controls. It is saved through the shared settings form
+  (`ctx.configForms.get('dsh-xcodebuild')`) and accepted by the Host immediately: the host reads the
+  Config on each view-tree, attribute, layout and edit read, so the panel and the model's tool follow
+  one setting without a restart. The per-browser `dsh-xcodebuild:treeSource` localStorage choice and
+  the `treeSource` request field are gone. `treeSourceOf` now normalizes the Config value (anything
+  other than `'lldb'` is LookServer), and the new `Config` schema is pinned in host-mount: the
+  default is `'helper'`, `'lldb'` is accepted, any other value is refused.
+
 ## 0.6.28
 
 ### Added

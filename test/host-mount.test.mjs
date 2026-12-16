@@ -147,6 +147,22 @@ function makeCtx() {
   }
 }
 
+// --- the view-tree reader is the plugin's own Config ---------------------------
+// The switch lives on the plugin's page in the Plugins manager, which renders a settings form
+// from this schema. `treeSource` is volatile so the form can save a new value without restarting
+// the plugin, and the default is LookServer (the in-app helper).
+{
+  check(typeof plugin.Config === 'function', 'the plugin exports a Config schema for its manager page')
+  const defaults = plugin.Config({})
+  check(typeof defaults.treeSource?.get === 'function', 'treeSource is volatile: it can change in place without a restart')
+  equal(defaults.treeSource.get(), 'helper', 'and it defaults to LookServer (the in-app helper)')
+  equal(plugin.Config({ treeSource: 'lldb' }).treeSource.get(), 'lldb', 'lldb is accepted by the schema')
+  let rejected = false
+  try { plugin.Config({ treeSource: 'nope' }) } catch { rejected = true }
+  check(rejected, 'anything but the two names is refused by the schema')
+}
+
+
 apply(makeCtx())
 
 // --- model guidance ---------------------------------------------------------
