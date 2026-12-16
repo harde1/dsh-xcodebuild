@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.6.27
+
+### Added
+
+- **An `Xcode` button opens the selected project in Xcode.** It sits between `Search` and `Change` and
+  appears only while a project is selected, because there is nothing to open before that. The host
+  does the opening (`open -a Xcode -- <path>`), so on a remote host it opens there rather than in the
+  browser. The path goes through `detectProject` first, so the route refuses anything that is not a
+  `.xcworkspace`, a `.xcodeproj` or a Swift package, and it is passed to `open` as its own argument
+  after `--`: a directory with a space or Chinese characters in its name (`蜜语-Dev`) needs no quoting,
+  and a name that looks like a flag cannot become one. A refusal comes back as a sentence in the
+  panel's error line — Xcode not installed, with the `xcode-select` command that fixes a wrong
+  selection; a path that has gone; a timeout — not as an exit code. The new logic is in
+  `lib/open-xcode.js`, with `test/open-xcode.test.mjs`; the route and the button are covered in
+  `host-mount` and `client-interaction`, neither of which launches Xcode.
+
 ## 0.6.26
 
 ### Fixed

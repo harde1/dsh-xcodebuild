@@ -238,7 +238,9 @@ So the path field **searches** rather than asserts, and the search result decide
   guess made for you;
 - none — said plainly, as an empty answer rather than an error.
 
-A chosen project keeps a **Change** button that brings the picker back. Two rules remove the noise:
+A chosen project keeps two buttons beside the path: **Xcode** opens it in Xcode (`open -a Xcode`, run
+by the host, so on a remote host it opens there; a refusal is shown in the panel's error line), and
+**Change** brings the picker back. Two rules remove the noise:
 a search never descends *into* a `.xcodeproj` / `.xcworkspace` (they are bundles, not containers of
 other projects), and a `.xcodeproj` sharing a basename with a `.xcworkspace` beside it is dropped as
 the workspace's own target list. `Pods`, `PodCache`, `Carthage`, `build`, `DerivedData`, `node_modules`
@@ -888,6 +890,7 @@ lib/listing.js    folding `-list -json` answers (a workspace needs two) into one
 lib/legacy-launch.js  whether an iOS 16 launch actually happened — pure, so the `success` trap stays pinned
 lib/legacy-applog.js  which `log_<timestamp>.log` is the newest launch, and where the AFC download lands it
 lib/lock-state.js     whether the device is asking for its passcode, per channel
+lib/open-xcode.js     the `open -a Xcode` argv, and what a refusal from `open` is turned into
 lib/syslog.js         the live feed: the device log relay's argv, its escaping, and its severity
 lib/modern-launch.js  the CoreDevice launch: the console-attached argv, and how a launch is witnessed
 lib/session-files.js  which files a previous launch left behind, and when they may be deleted

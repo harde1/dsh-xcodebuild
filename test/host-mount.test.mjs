@@ -217,7 +217,7 @@ check(/Lookin/.test(lldbTool.description), 'and its description says a .lookin f
 
 // --- routes ---------------------------------------------------------------
 
-const EXPECTED_ROUTES = ['state', 'detect', 'projects', 'destinations', 'doctor', 'installPlan', 'install', 'start', 'poll', 'search', 'lldb', 'stop']
+const EXPECTED_ROUTES = ['state', 'detect', 'projects', 'openXcode', 'destinations', 'doctor', 'installPlan', 'install', 'start', 'poll', 'search', 'lldb', 'stop']
 equal(
   registeredRoutes.map((route) => route.path.replace('/_dsh/dsh-xcodebuild/', '')),
   EXPECTED_ROUTES,
@@ -549,6 +549,32 @@ if (!existsSync('/usr/bin/xcrun')) {
   const newest = await stepFor('session-known')
   equal(newest?.tool, 'xcode_doctor', 'the newest call is the step on screen')
   check(Number.isFinite(newest.at) && newest.at >= read.at, 'with the time it happened', `${newest.at} vs ${read.at}`)
+}
+
+// --- opening a project in Xcode ---------------------------------------------
+//
+// The route is what the panel's Xcode button calls. It must refuse anything that is not an Xcode
+// project BEFORE it spawns `open`, so these cases only use paths that never reach an app: a
+// directory with no project in it, and a path that is not there. A real project is not opened here
+// because that would launch Xcode on the machine running the suite.
+{
+  const openRoute = registeredRoutes.find((route) => route.path.endsWith('/openXcode'))
+  check(openRoute !== undefined, 'openXcode is a mounted route')
+  const empty = mkdtempSync(join(tmpdir(), 'dsh-xcodebuild-noxcode-'))
+  const none = fakeResponse()
+  await openRoute.handler(fakeRequest({ body: JSON.stringify({ path: empty }) }), none)
+  equal(none.statusCode, 500, 'a directory with no project is refused, not opened')
+  check(/no \.xcworkspace, \.xcodeproj, or Package\.swift/.test(JSON.parse(none.body).message ?? ''), 'and the refusal names what was looked for', none.body)
+  rmSync(empty, { recursive: true, force: true })
+
+  const missing = fakeResponse()
+  await openRoute.handler(fakeRequest({ body: JSON.stringify({ path: '/definitely/not/here' }) }), missing)
+  equal(missing.statusCode, 500, 'a path that does not exist is refused')
+  check(/does not exist/.test(JSON.parse(missing.body).message ?? ''), 'and says it does not exist', missing.body)
+
+  const nothing = fakeResponse()
+  await openRoute.handler(fakeRequest({ body: JSON.stringify({}) }), nothing)
+  equal(nothing.statusCode, 500, 'a request with no path is refused')
 }
 
 // --- a host that has dropped `connection.requestRejection` ------------------

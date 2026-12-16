@@ -1067,6 +1067,62 @@ section('clear empties the output log, not the filter')
     'the filter query carries the clear baseline to the host')
 }
 
+section('the Xcode button opens the selected project, and says why when it cannot')
+{
+  let answer = { ok: true, location: '/tmp/proj/Proj.xcworkspace' }
+  const calls = serve({
+    state: () => ({ workspace: '/tmp/proj', activeRunId: null, runs: [] }),
+    projects: (body) => ({
+      root: body.path,
+      truncated: false,
+      candidates: [{ kind: 'workspace', name: 'Proj', location: `${body.path}/Proj.xcworkspace`, relative: 'Proj.xcworkspace', depth: 0 }],
+    }),
+    detect: (body) => ({ kind: 'workspace', root: '/tmp/proj', location: body.path, name: 'Proj', schemes: ['Proj'], configurations: [], sweetpadDefaults: {} }),
+    destinations: () => ({ destinations: [] }),
+    openXcode: () => answer,
+  })
+  const instance = mount({})
+  const overlay = instance.components.get('dsh-xcodebuild-panel')
+  const toggle = instance.components.get('dsh-xcodebuild-toggle')
+  const { container } = await render([
+    React.createElement(overlay.component, { key: 'overlay' }),
+    React.createElement(toggle.component, { key: 'toggle', sessionId: 'sess-xcode' }),
+  ])
+  await act(async () => {
+    container.querySelector('.xcb-trigger').dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true }))
+  })
+  const xcodeButton = () => Array.from(container.querySelectorAll('.xcb-btn')).find((node) => node.textContent === 'Xcode')
+  // The panel searches the session's workspace by itself on opening, and a single hit is adopted,
+  // so the project is already selected by the time anything can be pressed.
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 80)) })
+  const button = xcodeButton()
+  check(button !== undefined, 'once a project is selected the button is there')
+  const changeButton = Array.from(container.querySelectorAll('.xcb-btn')).find((node) => node.textContent === 'Change')
+  check(changeButton !== undefined, 'beside Change, which is what a selected project offers')
+  equal(button?.textContent, 'Xcode', 'and it is labelled with the one word')
+
+  await act(async () => {
+    propsOf(button).onClick()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  })
+  const opens = calls.filter((call) => call.method === 'openXcode')
+  equal(opens.length, 1, 'pressing it asks the host once')
+  equal(opens[0]?.body.path, '/tmp/proj/Proj.xcworkspace', 'to open the project that was selected, not the typed directory')
+  check(container.querySelector('.xcb-err') === null, 'and a successful open shows no error')
+
+  answer = { ok: false, location: '/tmp/proj/Proj.xcworkspace', note: 'Xcode is not installed, or is not where macOS can find it' }
+  await act(async () => {
+    propsOf(xcodeButton()).onClick()
+    await new Promise((resolve) => setTimeout(resolve, 40))
+  })
+  check((container.querySelector('.xcb-err')?.textContent ?? '').includes('Xcode is not installed'),
+    'a refusal is shown in the panel\'s error line, in the host\'s words', container.querySelector('.xcb-err')?.textContent)
+
+  // Going back to choosing a project takes the button away with it: there is nothing to open.
+  await act(async () => { propsOf(Array.from(container.querySelectorAll('.xcb-btn')).find((node) => node.textContent === 'Change')).onClick() })
+  check(xcodeButton() === undefined, 'with no project selected there is nothing to open, so no Xcode button')
+}
+
 section('a read answered by the app\u2019s own helper says so, not that no debugger is attached')
 {
   const answer = {
